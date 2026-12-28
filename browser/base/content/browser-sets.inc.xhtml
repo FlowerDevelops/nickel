@@ -8,10 +8,6 @@
 #endif
 #endif
 
-  <stringbundleset id="stringbundleset">
-    <stringbundle id="bundle_brand" src="chrome://branding/locale/brand.properties"/>
-  </stringbundleset>
-
   <!-- The event listeners are defined by _initCommandSet in browser-init.js -->
   <commandset id="mainCommandSet">
     <command id="cmd_newNavigator" />
@@ -136,7 +132,7 @@
     <command id="windowRecordingCmd" />
 #endif
 #ifdef XP_MACOSX
-    <command id="zoomWindow" data-l10n-id="window-zoom-command" />
+    <command id="zoomWindow" />
 #endif
   </commandset>
 #include ../../components/places/content/placesCommands.inc.xhtml

@@ -2038,7 +2038,7 @@ Preferences.addSetting({
     !ipProtectionNotOptedIn.value &&
     !ipProtectionSubscribedToVpn.value &&
     !ipProtectionUpgradeNotAvailable.value &&
-    (!DefaultBrowserHelper.canCheck || isDefaultBrowser.value),
+    (!DefaultBrowserHelper.canCheck || isDefaultBrowser.value === true),
 });
 Preferences.addSetting({
   id: "ipProtectionSetToDefaultPromo",
@@ -2059,7 +2059,7 @@ Preferences.addSetting({
     !ipProtectionNotOptedIn.value &&
     !ipProtectionSubscribedToVpn.value &&
     DefaultBrowserHelper.canCheck &&
-    !isDefaultBrowser.value &&
+    isDefaultBrowser.value === false &&
     Services.policies.isAllowed("setDefaultBrowser") &&
     !Services.prefs.prefIsLocked("pref.general.disable_button.default_browser"),
 });
@@ -3053,7 +3053,9 @@ async function onChangePrivateBrowsingAutoStart(value, revertFn) {
   // User accepts, restart the browser.
   if (buttonIndex == CONFIRM_RESTART_PROMPT_RESTART_NOW) {
     Services.startup.quit(
-      Ci.nsIAppStartup.eAttemptQuit | Ci.nsIAppStartup.eRestart
+      Ci.nsIAppStartup.eAttemptQuit |
+        Ci.nsIAppStartup.eRestart |
+        Ci.nsIAppStartup.eSkipQuitRequest
     );
     return false;
   }

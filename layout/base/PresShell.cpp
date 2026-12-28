@@ -1278,6 +1278,7 @@ void PresShell::Destroy() {
   mWidgetListener = nullptr;
 
   if (mPresContext) {
+    MOZ_RELEASE_ASSERT(!mPresContext->FramesAliveCount(), "Leaked frames!");
     // We hold a reference to the pres context, and it holds a weak link back
     // to us. To avoid the pres context having a dangling reference, set its
     // pres shell to nullptr
@@ -4222,6 +4223,16 @@ bool PresShell::ScrollFrameIntoView(
       // so our rect's offset should decrease
       rect += oldPosition - newPosition;
 
+      // Clip the rect to the scrollport so that ancestors only reveal the part
+      // of the target visible through this scroll container. If nothing is
+      // visible, keep the original rect as Chrome does, rather than clamping
+      // it (https://github.com/w3c/csswg-drafts/issues/13411, case #B; clamping
+      // is tracked in bug 2036965).
+      if (Maybe<nsRect> clipped =
+              rect.EdgeInclusiveIntersection(sf->GetScrollPortRect())) {
+        rect = *clipped;
+      }
+
       if (oldPosition != newPosition) {
         didScroll = true;
       }
@@ -6539,20 +6550,28 @@ void PresShell::DoUpdateApproximateFrameVisibility(bool aRemoveOnly) {
   ClearApproximateFrameVisibilityVisited();
 
 #ifdef DEBUG_FRAME_VISIBILITY_DISPLAY_LIST
-  // This can be used to debug the frame walker by comparing beforeFrameList
-  // and mApproximatelyVisibleFrames in RebuildFrameVisibilityDisplayList to see
-  // if they produce the same results (mApproximatelyVisibleFrames holds the
-  // frames the display list thinks are visible, beforeFrameList holds the
-  // frames the frame walker thinks are visible).
+  // This is deliberately kept even though nothing in the tree defines
+  // DEBUG_FRAME_VISIBILITY_DISPLAY_LIST, please don't remove it as dead code.
+  // Define it at the top of this file to check the frame tree walker we use to
+  // determine approximate frame visibility (RebuildApproximateFrameVisibility)
+  // against what display list building thinks is visible.
+  //
+  // To do that compare oldApproximatelyVisibleFrames and
+  // mApproximatelyVisibleFrames at the end of
+  // RebuildApproximateFrameVisibilityDisplayList to see if they produce the
+  // same results (mApproximatelyVisibleFrames holds the frames the display list
+  // thinks are visible, oldApproximatelyVisibleFrames holds the frames the
+  // frame walker thinks are visible).
   nsDisplayListBuilder builder(
-      rootFrame, nsDisplayListBuilderMode::FRAME_VISIBILITY, false);
+      rootFrame, nsDisplayListBuilderMode::FrameVisibility, false);
+  builder.BeginFrame();
   nsRect updateRect(nsPoint(0, 0), rootFrame->GetSize());
-  nsIFrame* rootScroll = GetRootScrollFrame();
+  nsIFrame* rootScroll = GetRootScrollContainerFrame();
   if (rootScroll) {
     nsIContent* content = rootScroll->GetContent();
     if (content) {
-      (void)nsLayoutUtils::GetDisplayPortForVisibilityTesting(
-          content, &updateRect, RelativeTo::ScrollFrame);
+      (void)DisplayPortUtils::GetDisplayPortForVisibilityTesting(content,
+                                                                 &updateRect);
     }
 
     if (IgnoringViewportScrolling()) {
@@ -6561,8 +6580,10 @@ void PresShell::DoUpdateApproximateFrameVisibility(bool aRemoveOnly) {
   }
   builder.IgnorePaintSuppression();
   builder.EnterPresShell(rootFrame);
+  builder.SetVisibleRect(updateRect);
+  builder.SetDirtyRect(updateRect);
   nsDisplayList list;
-  rootFrame->BuildDisplayListForStackingContext(&builder, updateRect, &list);
+  rootFrame->BuildDisplayListForStackingContext(&builder, &list);
   builder.LeavePresShell(rootFrame, &list);
 
   RebuildApproximateFrameVisibilityDisplayList(list);
@@ -6570,6 +6591,7 @@ void PresShell::DoUpdateApproximateFrameVisibility(bool aRemoveOnly) {
   ClearApproximateFrameVisibilityVisited();
 
   list.DeleteAll(&builder);
+  builder.EndFrame();
 #endif
 }
 
@@ -9590,8 +9612,8 @@ bool PresShell::EventHandler::PrepareToDispatchEvent(
   }
 }
 
-void PresShell::EventHandler::FinalizeHandlingEvent(
-    WidgetEvent* aEvent, const nsEventStatus* aStatus) {
+void PresShell::EventHandler::FinalizeHandlingEvent(WidgetEvent* aEvent,
+                                                    nsEventStatus* aStatus) {
   switch (aEvent->mMessage) {
     case eKeyPress:
     case eKeyDown:
@@ -9607,8 +9629,13 @@ void PresShell::EventHandler::FinalizeHandlingEvent(
           }
           if (aEvent->mMessage == eKeyDown &&
               !aEvent->mFlags.mDefaultPrevented) {
-            if (RefPtr<Document> doc = GetDocument()) {
-              doc->ProcessCloseRequest();
+            // https://html.spec.whatwg.org/#close-request-steps step 8: a
+            // close request a close watcher handled gets no other action,
+            // such as Escape exiting the browser's fullscreen on macOS.
+            if (RefPtr<Document> doc = GetDocument();
+                doc && doc->ProcessCloseRequest()) {
+              aEvent->PreventDefault();
+              *aStatus = nsEventStatus_eConsumeNoDefault;
             }
           }
         }

@@ -3,6 +3,10 @@
 
 "use strict";
 
+const { NimbusTestUtils } = ChromeUtils.importESModule(
+  "resource://testing-common/NimbusTestUtils.sys.mjs"
+);
+
 describe("Smart actions toolbar suggested features", () => {
   const FEATURES_PROMPT =
     "{#can_watch}watch{/can_watch} {#can_smart_page}smart_page{/can_smart_page}{#local_actions}\n{local_actions}{/local_actions}";
@@ -207,6 +211,98 @@ describe("Smart actions toolbar suggested features", () => {
     });
   });
 
+  it("says what kind of action each suggestion is", async () => {
+    await loadInTab(page.tab, newPageUrl());
+
+    await askModel(page, [
+      { type: "search", label: "Lisbon hotels" },
+      { type: "chat", label: "What is this?" },
+    ]);
+
+    const tooltips = () =>
+      suggestionButtons(page.win).map(button =>
+        button.getAttribute("tooltiptext")
+      );
+    await TestUtils.waitForCondition(
+      () => tooltips().every(Boolean),
+      "The suggestions' tooltips are localized"
+    );
+    Assert.deepEqual(
+      tooltips(),
+      ["Search the web for “Lisbon hotels”", "Ask Smart Window: What is this?"],
+      "Each tooltip has the whole label and its kind of action"
+    );
+  });
+
+  describe("without the experimental pref", () => {
+    usePrefs([["browser.smartwindow.actionsToolbar.experimental", false]]);
+
+    it("leaves watching and Smart Pages to the toolbar", async () => {
+      await loadInTab(page.tab, newPageUrl());
+
+      const content = await askModel(page, [
+        { type: "watch", label: "Watch for a sale", detail: "It goes on sale" },
+        { type: "smart_page", label: "Make a packing list" },
+        { type: "chat", label: "What is this?" },
+      ]);
+
+      Assert.equal(content, " ", "Doesn't offer watching or Smart Pages");
+      Assert.deepEqual(
+        suggestionLabels(page.win),
+        ["What is this?"],
+        "Drops the model's watch and Smart Page suggestions"
+      );
+    });
+  });
+
+  describe("with the model's types chosen remotely", () => {
+    usePrefs([
+      ["browser.smartwindow.actionsToolbar.experimental", false],
+      ["browser.smartwindow.actionsToolbar.modelTypes", "chat,watch"],
+    ]);
+
+    it("lets the model suggest only those types", async () => {
+      await loadInTab(page.tab, newPageUrl());
+
+      const content = await askModel(page, [
+        { type: "watch", label: "Watch for a sale", detail: "It goes on sale" },
+        { type: "search", label: "Lisbon hotels" },
+        { type: "chat", label: "What is this?" },
+      ]);
+
+      Assert.equal(content, "watch ", "Offers watching");
+      Assert.deepEqual(
+        suggestionLabels(page.win),
+        ["Watch for a sale", "What is this?"],
+        "Drops the model's search suggestion"
+      );
+    });
+  });
+
+  describe("when a rollout lets the model suggest more types", () => {
+    usePrefs([
+      ["browser.smartwindow.actionsToolbar.experimental", false],
+      ["browser.smartwindow.actionsToolbar.modelTypes", "chat"],
+    ]);
+
+    it("asks again rather than keep the answer without them", async () => {
+      await loadInTab(page.tab, newPageUrl());
+      await askModel(page, [{ type: "chat", label: "What is this?" }]);
+
+      Services.prefs.setStringPref(
+        "browser.smartwindow.actionsToolbar.modelTypes",
+        "chat,watch"
+      );
+
+      await waitForSuggestButton(page.win);
+      Assert.deepEqual(
+        suggestionLabels(page.win),
+        [],
+        "Forgets the answer asked without watching"
+      );
+    });
+  });
+
   describe("with Smart Pages off", () => {
     usePrefs([["browser.smartwindow.aitab.enabled", false]]);
 
@@ -225,6 +321,34 @@ describe("Smart actions toolbar suggested features", () => {
         "Drops the model's Smart Page suggestion"
       );
     });
+  });
+
+  it("records exposure for a Smart Window once enrolled", async () => {
+    const unenroll = await NimbusTestUtils.enrollWithFeatureConfig({
+      featureId: "smartActionsToolbar",
+      value: { modelTypes: "chat,watch" },
+    });
+    onTestFinished(unenroll);
+    Assert.equal(
+      Services.prefs.getStringPref(
+        "browser.smartwindow.actionsToolbar.modelTypes"
+      ),
+      "chat,watch",
+      "The rollout sets the model's types"
+    );
+    // Nimbus records it once per session, and not in every build's Glean.
+    const { promise: exposure, resolve } = Promise.withResolvers();
+    sandbox
+      .stub(NimbusFeatures.smartActionsToolbar, "recordExposureEvent")
+      .callsFake(resolve);
+
+    await loadInTab(page.tab, newPageUrl());
+
+    Assert.deepEqual(
+      await exposure,
+      { once: true },
+      "Records the toolbar's exposure once per session"
+    );
   });
 });
 

@@ -207,6 +207,7 @@
 #include "mozilla/dom/IntegrityPolicyWAICT.h"
 #include "mozilla/dom/InteractiveWidget.h"
 #include "mozilla/dom/Link.h"
+#include "mozilla/dom/MediaList.h"
 #include "mozilla/dom/MediaQueryList.h"
 #include "mozilla/dom/MediaSource.h"
 #include "mozilla/dom/MutationObservers.h"
@@ -1494,6 +1495,14 @@ void Document::Shutdown() {
   }
 }
 
+struct Document::ThemeColorData {
+  // HTMLMetaElement unregisters itself in UnbindFromTree.
+  TreeOrderedArray<HTMLMetaElement*> mTags;
+  Maybe<nscolor> mColor;
+
+  Maybe<nscolor> ComputeColor(const Document&) const;
+};
+
 Document::Document(const char* aContentType,
                    mozilla::dom::LoadedAsData aLoadedAsData)
     : nsINode(nullptr),
@@ -1591,7 +1600,6 @@ Document::Document(const char* aContentType,
       mDisableCookieAccess(false),
       mDisableDocWrite(false),
       mTooDeepWriteRecursion(false),
-      mPendingMaybeEditingStateChanged(false),
       mHasBeenEditable(false),
       mIsRunningExecCommandByContent(false),
       mIsRunningExecCommandByChromeOrAddon(false),
@@ -4836,7 +4844,7 @@ void Document::SetPrincipals(nsIPrincipal* aNewPrincipal,
     mScriptLoader->DeregisterFromCache();
   }
   if (mCSSLoader) {
-    mCSSLoader->DeregisterFromSheetCache();
+    mCSSLoader->WillChangePrincipals();
   }
 
   mNodeInfoManager->SetDocumentPrincipal(aNewPrincipal);
@@ -4845,7 +4853,7 @@ void Document::SetPrincipals(nsIPrincipal* aNewPrincipal,
   mCachedURLData = nullptr;
 
   if (mCSSLoader) {
-    mCSSLoader->RegisterInSheetCache();
+    mCSSLoader->DidChangePrincipals();
   }
   if (mScriptLoader) {
     mScriptLoader->RegisterToCache();
@@ -6525,15 +6533,15 @@ void Document::QueryCommandValue(const nsAString& aHTMLCommandName,
 }
 
 void Document::MaybeEditingStateChanged() {
-  if (!mPendingMaybeEditingStateChanged && mMayStartLayout &&
-      mUpdateNestLevel == 0 && (mContentEditableCount > 0) != IsEditingOn()) {
-    if (nsContentUtils::IsSafeToRunScript()) {
-      EditingStateChanged();
-    } else if (!mInDestructor) {
-      nsContentUtils::AddScriptRunner(
-          NewRunnableMethod("Document::MaybeEditingStateChanged", this,
-                            &Document::MaybeEditingStateChanged));
-    }
+  if (!mMayStartLayout || (mContentEditableCount > 0) == IsEditingOn()) {
+    return;
+  }
+  if (nsContentUtils::IsSafeToRunScript()) {
+    EditingStateChanged();
+  } else if (!mInDestructor) {
+    nsContentUtils::AddScriptRunner(
+        NewRunnableMethod("Document::MaybeEditingStateChanged", this,
+                          &Document::MaybeEditingStateChanged));
   }
 }
 
@@ -6865,11 +6873,12 @@ class DeferredContentEditableCountChangeEvent : public Runnable {
         mElement(aElement) {}
 
   MOZ_CAN_RUN_SCRIPT_BOUNDARY NS_IMETHOD Run() override {
-    if (mElement && mElement->OwnerDoc() == mDoc) {
-      RefPtr<Document> doc = std::move(mDoc);
-      RefPtr<Element> element = std::move(mElement);
+    RefPtr<Document> doc = std::move(mDoc);
+    RefPtr<Element> element = std::move(mElement);
+    if (element && element->OwnerDoc() == doc) {
       doc->DeferredContentEditableCountChange(element);
     }
+    doc->MaybeEditingStateChanged();
     return NS_OK;
   }
 
@@ -6884,9 +6893,13 @@ void Document::ChangeContentEditableCount(Element* aElement, int32_t aChange) {
 
   mContentEditableCount += aChange;
 
+  RefPtr event =
+      MakeRefPtr<DeferredContentEditableCountChangeEvent>(this, aElement);
   if (aElement) {
-    nsContentUtils::AddScriptRunner(
-        MakeAndAddRef<DeferredContentEditableCountChangeEvent>(this, aElement));
+    nsContentUtils::AddScriptRunner(event.forget());
+  } else {
+    // The editor is on the stack, so we can't tear it down synchronously.
+    Dispatch(event.forget());
   }
 }
 
@@ -6922,8 +6935,7 @@ void Document::DeferredContentEditableCountChange(Element* aElement) {
     }
   }
 
-  if (mParser ||
-      (mUpdateNestLevel > 0 && (mContentEditableCount > 0) != IsEditingOn())) {
+  if (mParser) {
     return;
   }
 
@@ -8887,9 +8899,6 @@ void Document::BeginUpdate() {
 }
 
 void Document::EndUpdate() {
-  const bool reset = !mPendingMaybeEditingStateChanged;
-  mPendingMaybeEditingStateChanged = true;
-
   NS_DOCUMENT_NOTIFY_OBSERVERS(EndUpdate, (this));
 
   --mUpdateNestLevel;
@@ -8899,11 +8908,6 @@ void Document::EndUpdate() {
   if (mXULBroadcastManager) {
     mXULBroadcastManager->MaybeBroadcast();
   }
-
-  if (reset) {
-    mPendingMaybeEditingStateChanged = false;
-  }
-  MaybeEditingStateChanged();
 }
 
 void Document::BeginLoad() {
@@ -12269,6 +12273,68 @@ void Document::GetXMLDeclaration(nsAString& aVersion, nsAString& aEncoding,
   }
 }
 
+// https://html.spec.whatwg.org/#meta-theme-color
+Maybe<nscolor> Document::ThemeColorData::ComputeColor(
+    const Document& aDoc) const {
+  MOZ_ASSERT(NS_IsMainThread());
+  const auto* styleSet = aDoc.EnsureStyleSet().RawData();
+  for (const HTMLMetaElement* el : mTags.AsSpan()) {
+    nsAutoString content, media;
+    if (!el->GetAttr(nsGkAtoms::content, content)) {
+      continue;
+    }
+    if (el->GetAttr(nsGkAtoms::media, media) && !media.IsEmpty()) {
+      RefPtr<MediaList> list = MediaList::Create(NS_ConvertUTF16toUTF8(media));
+      if (!list->Matches(aDoc)) {
+        continue;
+      }
+    }
+    NS_ConvertUTF16toUTF8 value(content);
+    StyleAbsoluteColor color{};
+    if (Servo_ComputeColorWithoutElement(styleSet, &value, &color)) {
+      return Some(color.ToColor());
+    }
+  }
+  return Nothing();
+}
+
+void Document::AddThemeColorMeta(HTMLMetaElement& aMeta) {
+  if (!IsTopLevelContentDocument()) {
+    return;
+  }
+  if (!mThemeColor) {
+    mThemeColor = std::make_unique<ThemeColorData>();
+  }
+  mThemeColor->mTags.Insert(aMeta);
+  RecomputeThemeColor();
+}
+
+void Document::RemoveThemeColorMeta(HTMLMetaElement& aMeta) {
+  if (mThemeColor && mThemeColor->mTags.RemoveElement(aMeta)) {
+    RecomputeThemeColor();
+  }
+}
+
+void Document::RecomputeThemeColor() {
+  if (!mThemeColor) {
+    return;
+  }
+  const auto color = mThemeColor->ComputeColor(*this);
+  if (color == mThemeColor->mColor) {
+    return;
+  }
+  mThemeColor->mColor = color;
+  if (IsCurrentActiveDocument()) {
+    AsyncEventDispatcher::RunDOMEventWhenSafe(
+        *this, u"DOMMetaThemeColorChanged"_ns, CanBubble::eYes,
+        ChromeOnlyDispatch::eYes);
+  }
+}
+
+Maybe<nscolor> Document::GetThemeColor() const {
+  return mThemeColor ? mThemeColor->mColor : Nothing();
+}
+
 void Document::AddColorSchemeMeta(HTMLMetaElement& aMeta) {
   mColorSchemeMetaTags.Insert(aMeta);
   RecomputeColorScheme();
@@ -15413,6 +15479,7 @@ void Document::DoUpdateSVGUseElementShadowTrees() {
 }
 
 void Document::NotifyMediaFeatureValuesChanged() {
+  RecomputeThemeColor();
   for (RefPtr<HTMLImageElement> imageElement : mResponsiveContent) {
     imageElement->MediaFeatureValuesChanged();
   }
@@ -16221,13 +16288,14 @@ size_t Document::CountFullscreenElements() const {
   return count;
 }
 
-MOZ_CAN_RUN_SCRIPT void Document::ProcessCloseRequest() {
+MOZ_CAN_RUN_SCRIPT bool Document::ProcessCloseRequest() {
   if (RefPtr win = GetInnerWindow()) {
     if (win->IsFullyActive()) {
       RefPtr manager = win->EnsureCloseWatcherManager();
-      manager->ProcessCloseRequest();
+      return manager->ProcessCloseRequest();
     }
   }
+  return false;
 }
 
 already_AddRefed<Promise> Document::ExitFullscreen(ErrorResult& aRv) {
@@ -17993,6 +18061,9 @@ void Document::UpdateVisibilityState(DispatchVisibilityChange aDispatchEvent) {
     // attribute initialized to true.
     nsContentUtils::DispatchTrustedEvent(this, this, u"visibilitychange"_ns,
                                          CanBubble::eYes, Cancelable::eNo);
+  }
+  if (!Hidden() && mSpeculationRules) {
+    mSpeculationRules->OnVisibilityChanged();
   }
   // TODO 4. Run the screen orientation change steps with document.
 
@@ -20891,6 +20962,13 @@ void Document::StartLayoutAfterUnblocking() {
   // Rendering was suppressed while render-blocked (IsRenderingSuppressed), so
   // nothing has been scheduled since. Re-arm all rendering phases.
   MaybeScheduleRendering();
+
+  // Before the document is put in its window, for example while the previous
+  // document unloads, it has no presshell. Do not start layout now, because
+  // the content sink starts layout only one time.
+  if (!GetPresShell() && !mHasHadDefaultView) {
+    return;
+  }
 
   // Start layout if it was deferred while blocked. After parsing ends the
   // parser is gone, but EndLoad keeps the sink alive for this.

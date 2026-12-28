@@ -341,8 +341,6 @@ pref("media.videocontrols.keyboard-tab-to-all-controls", true);
   pref("media.getusermedia.screensharing.enabled", true);
 #endif
 
-pref("media.getusermedia.audio.capture.enabled", false);
-
 // WebVTT debug logging.
 pref("media.webvtt.debug.logging", false);
 
@@ -1029,12 +1027,6 @@ pref("browser.fixup.dns_first_for_single_words", false);
 //   pref("network.security.ports.banned", "1,2,3,4,5");
 // prevents necko connecting to ports 1-5 unless the protocol
 // overrides.
-
-// Transmit UDP busy-work to the LAN when anticipating low latency
-// network reads and on wifi to mitigate 802.11 Power Save Polling delays
-pref("network.tickle-wifi.enabled", false);
-pref("network.tickle-wifi.duration", 400);
-pref("network.tickle-wifi.delay", 16);
 
 // Default action for unlisted external protocol handlers
 pref("network.protocol-handler.external-default", true);      // OK to load
@@ -3674,6 +3666,13 @@ pref("browser.pageextractor.googledocs.enabled", true);
 // How long, in milliseconds, to wait for a Google Docs plain HTML view before
 // keeping the generic page extraction.
 pref("browser.pageextractor.googledocs.timeoutMs", 5000);
+
+// How long, in milliseconds, to wait for an idle callback before reading a page.
+pref("browser.pageextractor.idleCallbackTimeoutMs", 2000);
+
+// How long, in milliseconds, after a hidden document is considered settled
+// after loading.
+pref("browser.pageextractor.hiddenSettledMs", 2000);
 
 // When a user cancels this number of authentication dialogs coming from
 // a single web page in a row, all following authentication dialogs will

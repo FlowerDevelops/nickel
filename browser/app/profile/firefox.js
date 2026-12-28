@@ -487,7 +487,11 @@ pref("browser.urlbar.newtab.variantA", false);
 pref("browser.urlbar.newtab.variantB", false);
 
 // Feature gate for the <moz-urlbar> on about:privatebrowsing.
+#ifdef NIGHTLY_BUILD
+pref("browser.urlbar.aboutprivatebrowsing.featureGate", true);
+#else
 pref("browser.urlbar.aboutprivatebrowsing.featureGate", false);
+#endif
 
 // Enable a certain level of urlbar logging to the Browser Console. See
 // ConsoleInstance.webidl.
@@ -2489,14 +2493,25 @@ pref("browser.ml.pageAssist.enabled", false);
 pref("browser.smartwindow.enabled", false);
 pref("browser.smartwindow.actionsToolbar.actionCount", 6);
 pref("browser.smartwindow.actionsToolbar.autoSuggest", true);
+pref("browser.smartwindow.actionsToolbar.blockedActions", "");
+pref("browser.smartwindow.actionsToolbar.blockedKinds", "");
 pref("browser.smartwindow.actionsToolbar.continueChat", true);
 pref("browser.smartwindow.actionsToolbar.disabledActions", "");
-pref("browser.smartwindow.actionsToolbar.enabled", false);
+#ifdef NIGHTLY_BUILD
+pref("browser.smartwindow.actionsToolbar.enabled", true);
 pref("browser.smartwindow.actionsToolbar.experimental", true);
+pref("browser.smartwindow.actionsToolbar.experimentalMenu", true);
+#else
+pref("browser.smartwindow.actionsToolbar.enabled", false);
+pref("browser.smartwindow.actionsToolbar.experimental", false);
+pref("browser.smartwindow.actionsToolbar.experimentalMenu", false);
+#endif
 pref("browser.smartwindow.actionsToolbar.localActions", true);
 pref("browser.smartwindow.actionsToolbar.logLevel", "Error");
+pref("browser.smartwindow.actionsToolbar.maxLabelLength", 100);
 pref("browser.smartwindow.actionsToolbar.metadataListLength", 3);
 pref("browser.smartwindow.actionsToolbar.metadataTextLength", 300);
+pref("browser.smartwindow.actionsToolbar.modelTypes", "chat,jump,search");
 pref("browser.smartwindow.actionsToolbar.moveChatsToSidebar", true);
 pref("browser.smartwindow.actionsToolbar.openSearchInTab", true);
 pref("browser.smartwindow.actionsToolbar.pageInfoRetries", 4);
@@ -2513,7 +2528,9 @@ pref("browser.smartwindow.endpoint", "https://mlpa-prod-prod-mozilla.freetls.fas
 pref("browser.smartwindow.auth.impl", "fxa");
 pref("browser.smartwindow.auth.guest.mode", "fetch");
 pref("browser.smartwindow.auth.guest.token", "");
+pref("browser.smartwindow.auth.guest.refusal", "");
 pref("browser.smartwindow.tos.consentTime", 0);
+pref("browser.smartwindow.tos.consentSource", "");
 pref("browser.smartwindow.apiKey", "");
 pref("browser.smartwindow.model", "");
 pref("browser.smartwindow.memories.dailyDigest.enabled", false);
@@ -2524,6 +2541,7 @@ pref("browser.smartwindow.memories.logLevel", "Warn");
 pref("browser.smartwindow.newtab.focusSmartbar", true);
 // Gates resume-activity ("pick up where you left off") starter generation.
 pref("browser.smartwindow.resumeActivity.enabled", true);
+pref("browser.smartwindow.resumeActivity.sidebar.enabled", false);
 pref("browser.smartwindow.firstrun.autoAdvanceMS", 3000);
 pref("browser.smartwindow.firstrun.hasCompleted", false);
 pref("browser.smartwindow.firstrun.modelChoice", "");

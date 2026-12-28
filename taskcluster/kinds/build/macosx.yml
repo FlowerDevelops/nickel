@@ -33,6 +33,7 @@ task-defaults:
             - linux64-rust-macos
             - linux64-rust-size
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-nasm
             - linux64-node
             - linux64-darling
@@ -1027,6 +1028,7 @@ macosx64-x64-shippable/opt:
 macosx64-aarch64-shippable/opt:
     description: "MacOS X aarch64 Cross-compile"
     use-pgo: macosx64-aarch64-shippable/opt
+    use-cs-pgo: true
     attributes:
         reproducible: true
         enable-full-crashsymbols: true

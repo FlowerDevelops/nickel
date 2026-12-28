@@ -4,21 +4,17 @@
 
 package org.mozilla.gecko;
 
-import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
-import android.net.DhcpInfo;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Proxy;
 import android.net.ProxyInfo;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -62,7 +58,7 @@ public class GeckoNetworkManager extends BroadcastReceiver {
   // See context handling notes in handleManagerEvent, and Bug 1277333.
   private Context mContext;
 
-  public static void destroy() {
+  public static synchronized void destroy() {
     if (instance != null) {
       instance.onDestroy();
       instance = null;
@@ -85,8 +81,9 @@ public class GeckoNetworkManager extends BroadcastReceiver {
   }
 
   // Whether the current default network uses a private DNS (DNS-over-TLS) resolver. Updated from
-  // NetworkCallback#onLinkPropertiesChanged and read from the Gecko thread, hence volatile.
-  private static volatile boolean sIsPrivateDnsActive = false;
+  // NetworkCallback#onLinkPropertiesChanged and read from the Gecko thread. Null until the first
+  // update or read, so that the first update is only a change if Gecko has read a different value.
+  private static Boolean sIsPrivateDnsActive;
 
   private ConnectivityManager.NetworkCallback mNetworkCallback;
   // The network onLost last reported, which the system may still return as the active network
@@ -107,7 +104,9 @@ public class GeckoNetworkManager extends BroadcastReceiver {
     handleManagerEvent(ManagerEvent.stop);
   }
 
-  public static GeckoNetworkManager getInstance() {
+  // Synchronized because this is called from both the UI thread and the Gecko thread, which could
+  // otherwise each create an instance.
+  public static synchronized GeckoNetworkManager getInstance() {
     if (instance == null) {
       instance = new GeckoNetworkManager();
     }
@@ -115,14 +114,8 @@ public class GeckoNetworkManager extends BroadcastReceiver {
     return instance;
   }
 
-  public double[] getCurrentInformation() {
-    final Context applicationContext = GeckoAppShell.getApplicationContext();
-    final ConnectionType connectionType = mCurrentConnectionType;
-    return new double[] {
-      connectionType.value,
-      connectionType == ConnectionType.WIFI ? 1.0 : 0.0,
-      connectionType == ConnectionType.WIFI ? defaultGatewayAddress(applicationContext) : 0.0
-    };
+  public int getCurrentConnectionType() {
+    return mCurrentConnectionType.value;
   }
 
   @Override
@@ -186,6 +179,21 @@ public class GeckoNetworkManager extends BroadcastReceiver {
           String[].class,
           exclusionList);
     }
+  }
+
+  /**
+   * Called when Gecko queries the link status itself instead of waiting for a notification, which
+   * it does on startup. The network state at that point is what later changes are reported against.
+   *
+   * @param isUp The link status that Gecko is being given.
+   */
+  /* package */ synchronized void onLinkStatusQueried(final Context context, final boolean isUp) {
+    if (mPreviousNetworkStatus != NetworkStatus.UNKNOWN) {
+      return;
+    }
+    updateNetworkStateAndConnectionType(context);
+    sendNetworkStateToListeners();
+    mPreviousNetworkStatus = isUp ? NetworkStatus.UP : NetworkStatus.DOWN;
   }
 
   public void start(final Context context) {
@@ -323,7 +331,7 @@ public class GeckoNetworkManager extends BroadcastReceiver {
    */
   private void performActionsForStateEvent(
       final Context context, final ManagerState currentState, final ManagerEvent event) {
-    // NB: network state might be queried via getCurrentInformation at any time; pre-rewrite
+    // NB: network state might be queried via getCurrentConnectionType at any time; pre-rewrite
     // behaviour was
     // that network state was updated whenever enableNotifications was called. To avoid deviating
     // from previous behaviour and causing weird side-effects, we call
@@ -342,7 +350,7 @@ public class GeckoNetworkManager extends BroadcastReceiver {
       case OnNoListeners:
         if (event == ManagerEvent.receivedUpdate) {
           updateNetworkStateAndConnectionType(context);
-          sendNetworkStateToListeners(context);
+          sendNetworkStateToListeners();
         }
         if (event == ManagerEvent.enableNotifications) {
           updateNetworkStateAndConnectionType(context);
@@ -355,7 +363,7 @@ public class GeckoNetworkManager extends BroadcastReceiver {
       case OnWithListeners:
         if (event == ManagerEvent.receivedUpdate) {
           updateNetworkStateAndConnectionType(context);
-          sendNetworkStateToListeners(context);
+          sendNetworkStateToListeners();
         }
         if (event == ManagerEvent.stop) {
           unregisterBroadcastReceiver(context, this);
@@ -397,8 +405,7 @@ public class GeckoNetworkManager extends BroadcastReceiver {
   }
 
   @WrapForJNI(dispatchTo = "gecko")
-  private static native void onConnectionChanged(
-      int type, String linkType, boolean isWifi, int gateway);
+  private static native void onConnectionChanged(int type, String linkType);
 
   @WrapForJNI(dispatchTo = "gecko")
   private static native void onStatusChanged(String status);
@@ -413,32 +420,36 @@ public class GeckoNetworkManager extends BroadcastReceiver {
    * instance while the private DNS server name is being resolved).
    */
   @WrapForJNI(calledFrom = "gecko")
-  private static boolean isPrivateDnsActive() {
+  private static synchronized boolean isPrivateDnsActive() {
+    if (sIsPrivateDnsActive == null) {
+      sIsPrivateDnsActive = false;
+    }
     return sIsPrivateDnsActive;
   }
 
   /** Send current network state and connection type to whomever is listening. */
-  private void sendNetworkStateToListeners(final Context context) {
+  private void sendNetworkStateToListeners() {
     final boolean connectionTypeChanged = mCurrentConnectionType != mPreviousConnectionType;
     if (connectionTypeChanged) {
       mPreviousConnectionType = mCurrentConnectionType;
 
-      final boolean isWifi = mCurrentConnectionType == ConnectionType.WIFI;
-      final int gateway = !isWifi ? 0 : defaultGatewayAddress(context);
-
       if (GeckoThread.isRunning()) {
-        onConnectionChanged(
-            mCurrentConnectionType.value, mCurrentConnectionType.linkType, isWifi, gateway);
+        onConnectionChanged(mCurrentConnectionType.value, mCurrentConnectionType.linkType);
       } else {
         GeckoThread.queueNativeCall(
             GeckoNetworkManager.class,
             "onConnectionChanged",
             mCurrentConnectionType.value,
             String.class,
-            mCurrentConnectionType.linkType,
-            isWifi,
-            gateway);
+            mCurrentConnectionType.linkType);
       }
+    }
+
+    // The first known network status is not a change. Gecko queries the initial status itself, and
+    // reporting it as a link status change would close the connections opened since startup.
+    if (mPreviousNetworkStatus == NetworkStatus.UNKNOWN) {
+      mPreviousNetworkStatus = mCurrentNetworkStatus;
+      return;
     }
 
     // If neither network status nor network configuration changed, do nothing.
@@ -456,6 +467,10 @@ public class GeckoNetworkManager extends BroadcastReceiver {
       status = mCurrentNetworkStatus.value;
     }
 
+    notifyStatusChanged(status);
+  }
+
+  private void notifyStatusChanged(final String status) {
     if (GeckoThread.isRunning()) {
       onStatusChanged(status);
     } else {
@@ -587,58 +602,13 @@ public class GeckoNetworkManager extends BroadcastReceiver {
    * heuristics (such as DoH autoselect) are re-evaluated.
    */
   private void updatePrivateDnsState(final boolean isActive) {
-    if (isActive == sIsPrivateDnsActive) {
-      return;
+    final Boolean wasActive;
+    synchronized (GeckoNetworkManager.class) {
+      wasActive = sIsPrivateDnsActive;
+      sIsPrivateDnsActive = isActive;
     }
-    sIsPrivateDnsActive = isActive;
-
-    if (GeckoThread.isRunning()) {
-      onStatusChanged(LINK_DATA_CHANGED);
-    } else {
-      GeckoThread.queueNativeCall(
-          GeckoNetworkManager.class, "onStatusChanged", String.class, LINK_DATA_CHANGED);
-    }
-  }
-
-  private static int defaultGatewayAddress(final Context context) {
-    if (context == null) {
-      return 0;
-    }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      return wifiDhcpGatewayAddress(context);
-    }
-    // getDhcpInfo() needs ACCESS_WIFI_STATE but LinkProperties doesn't. Keep reporting no gateway
-    // without it, so nsHttpHandler::TickleWifi stays off in apps that never had it.
-    if (context.checkSelfPermission(Manifest.permission.ACCESS_WIFI_STATE)
-        != PackageManager.PERMISSION_GRANTED) {
-      return 0;
-    }
-    return NetworkUtils.getDefaultIpv4Gateway(
-        (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE));
-  }
-
-  // The gateway source before Android 10, like NetworkInfo for the rest of the network state.
-  private static int wifiDhcpGatewayAddress(final Context context) {
-    try {
-      final WifiManager mgr =
-          (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-      if (mgr == null) {
-        return 0;
-      }
-
-      @SuppressWarnings("deprecation")
-      final DhcpInfo d = mgr.getDhcpInfo();
-      if (d == null) {
-        return 0;
-      }
-
-      return d.gateway;
-
-    } catch (final Exception ex) {
-      // getDhcpInfo() is not documented to require any permissions, but on some devices
-      // requires android.permission.ACCESS_WIFI_STATE. Just catch the generic exception
-      // here and returning 0. Not logging because this could be noisy.
-      return 0;
+    if (wasActive != null && wasActive != isActive) {
+      notifyStatusChanged(LINK_DATA_CHANGED);
     }
   }
 }

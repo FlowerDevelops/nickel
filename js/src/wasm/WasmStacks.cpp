@@ -447,19 +447,17 @@ namespace js::wasm {
 // continuation stack we set it to the whole range of stack memory. For the
 // main stack we set it to the current TIB stack fields at startup.
 //
-// Unfortunately it's not that simple for the main stack. It appears that the
-// TIB StackLimit (and maybe StackBase?) fields can change over time, possibly
-// from lazy commit of new stack memory. This means that our cached value can
-// become incorrect.
+// Unfortunately it's not that simple for the main stack. The TIB StackLimit
+// field can change over time, probably from lazy commit of new stack memory
+// [1]. This means that our cached value can become incorrect. The StackBase
+// appears to be stable, but we update it anyway to be cautious. We could
+// optimize that if it matters.
+//
+// [1] https://learn.microsoft.com/en-us/windows/win32/procthread/thread-stack-size
 //
 // We handle this by refreshing the cached TIB fields whenever we leave the
-// main stack to go to a continuation stack.
-//   1. When resuming a continuation from the main stack
-//   2. When returning from a dynamic 'switch to main' function call
-//
-// We also must refresh the cached TIB fields when jumping to a wasm catch
-// handler, as the jump to catch handler performs a stack switch which needs
-// to see the latest values.
+// main stack to go to a continuation stack (see the callers of
+// EmitRefreshMainStackTibFields).
 
 /* clang-format on */
 
@@ -502,6 +500,14 @@ extern uint32_t MIRTypeToABIResultSize(jit::MIRType);
 /* static */ uint32_t ContStack::InitialParamsAreaBytesFor(
     const wasm::FuncType& funcType) {
   return AlignBytes(ParamsAreaBytesFor(funcType), jit::WasmStackAlignment);
+}
+
+/* static */ uint32_t ContStack::BaseFrameStackResultsOffsetFor(
+    const wasm::FuncType& funcType) {
+  ResultType results = ResultType::Vector(funcType.results());
+  return InitialParamsAreaBytesFor(funcType) +
+         AlignBytes(ABIResultIter::MeasureStackBytes(results),
+                    jit::WasmStackAlignment);
 }
 
 // Size of additional space at the top of a continuation stack.
@@ -653,10 +659,10 @@ void ContStack::prepare(Handle<ContObject*> continuation,
   MOZ_RELEASE_ASSERT(isDead());
   MOZ_RELEASE_ASSERT(target->isWasm());
 
-  initialResumeParamsType_ = &target->wasmInstance().codeMeta().getFuncTypeDef(
+  initialFuncType_ = &target->wasmInstance().codeMeta().getFuncTypeDef(
       target->wasmFuncIndex());
   MOZ_ASSERT(paramsAreaBytes ==
-             InitialParamsAreaBytesFor(initialResumeParamsType_->funcType()));
+             InitialParamsAreaBytesFor(initialFuncType_->funcType()));
   uint8_t* paramsArea =
       reinterpret_cast<uint8_t*>(baseFrame()) - paramsAreaBytes;
   MOZ_RELEASE_ASSERT(uintptr_t(paramsArea) >= stackLimitForJit_);
@@ -720,7 +726,7 @@ void ContStack::reset() {
   handlers_ = nullptr;
   resumeTarget_ = nullptr;
   baseFrame()->setCalleeInstance(nullptr);
-  initialResumeParamsType_ = nullptr;
+  initialFuncType_ = nullptr;
 }
 
 void ContStack::poison() {
@@ -807,7 +813,7 @@ void ContStack::traceBaseFrame(JSTracer* trc) {
   if (boundBytes > 0) {
     // Trace only the bound params; the rest of the area is not written yet.
     uint32_t off = 0;
-    for (ValType v : initialResumeParamsType_->funcType().args()) {
+    for (ValType v : initialFuncType_->funcType().args()) {
       uint32_t slotSize = MIRTypeToABIResultSize(v.toMIRType());
       if (off + slotSize > boundBytes) {
         break;
@@ -833,6 +839,24 @@ void ContStack::traceFields(JSTracer* trc) {
     TraceInstanceEdge(trc, instance, "cont base frame instance");
   }
   traceBaseFrame(trc);
+
+  // No stack map covers the base frame's stack results area. Once the base
+  // frame stub has started, a traced stack is suspended within the stub's call
+  // to the initial function, and the area holds valid references.
+  if (baseFrame()->calleeInstance()) {
+    const FuncType& funcType = initialFuncType_->funcType();
+    uint8_t* stackResults = reinterpret_cast<uint8_t*>(baseFrame()) -
+                            BaseFrameStackResultsOffsetFor(funcType);
+    ResultType results = ResultType::Vector(funcType.results());
+    for (ABIResultIter iter(results); !iter.done(); iter.next()) {
+      const ABIResult& result = iter.cur();
+      if (result.onStack() && result.type().isRefRepr()) {
+        TraceManuallyBarrieredEdge(
+            trc, reinterpret_cast<AnyRef*>(stackResults + result.stackOffset()),
+            "cont base frame stack result");
+      }
+    }
+  }
 
   // This will trace our parent continuation/stack, which will trace their
   // internal fields.
@@ -1355,6 +1379,37 @@ void ContObject::trace(JSTracer* trc, JSObject* obj) {
     resumeBase->traceSuspended(trc, obj);
   }
 }
+
+#  ifdef _WIN32
+void EmitRefreshMainStackTibFields(MacroAssembler& masm, Register cx,
+                                   Register scratch) {
+  // We must be on the main stack, or else the TIB doesn't hold the main stack
+  // values.
+  masm.assertPtrZero(Address(
+      cx, JSContext::offsetOfWasm() + wasm::Context::offsetOfCurrentStack()));
+
+  // We don't have many registers when used in the JIT exit epilogues. This
+  // could be made faster if we could use segment registers from the JIT
+  // to directly access the TIB.
+  Address tib(cx, JSContext::offsetOfWasm() + wasm::Context::offsetOfTib());
+
+  // Update the StackBase.
+  masm.loadPtr(tib, scratch);
+  masm.loadPtr(Address(scratch, offsetof(_NT_TIB, StackBase)), scratch);
+  masm.storePtr(scratch,
+                Address(cx, JSContext::offsetOfWasm() +
+                                wasm::Context::offsetOfMainStackTarget() +
+                                offsetof(wasm::StackTarget, tibStackBase)));
+
+  // Update the StackLimit.
+  masm.loadPtr(tib, scratch);
+  masm.loadPtr(Address(scratch, offsetof(_NT_TIB, StackLimit)), scratch);
+  masm.storePtr(scratch,
+                Address(cx, JSContext::offsetOfWasm() +
+                                wasm::Context::offsetOfMainStackTarget() +
+                                offsetof(wasm::StackTarget, tibStackLimit)));
+}
+#  endif
 
 // Updates the JSContext to reflect that we are now running on the stack
 // described by `stackTarget`. Sets currentStack, stackLimit, and on Win32
@@ -1929,21 +1984,7 @@ static void EmitPushHandlers(MacroAssembler& masm, size_t sizeOfHandlers,
 
   // Refresh the Win32 TIB limits on wasm::Context with the latest values.
 #  ifdef _WIN32
-  masm.loadPtr(Address(scratch3, JSContext::offsetOfWasm() +
-                                     wasm::Context::offsetOfTib()),
-               scratch2);
-  masm.loadPtr(Address(scratch2, offsetof(_NT_TIB, StackBase)), scratch1);
-  masm.storePtr(
-      scratch1,
-      Address(scratch3, JSContext::offsetOfWasm() +
-                            wasm::Context::offsetOfMainStackTarget() +
-                            offsetof(wasm::StackTarget, tibStackBase)));
-  masm.loadPtr(Address(scratch2, offsetof(_NT_TIB, StackLimit)), scratch1);
-  masm.storePtr(
-      scratch1,
-      Address(scratch3, JSContext::offsetOfWasm() +
-                            wasm::Context::offsetOfMainStackTarget() +
-                            offsetof(wasm::StackTarget, tibStackLimit)));
+  EmitRefreshMainStackTibFields(masm, scratch3, scratch1);
 #  endif
 
   // This will be the base handler on the main stack. Assert no one has set it.

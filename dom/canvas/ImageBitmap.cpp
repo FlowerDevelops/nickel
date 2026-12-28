@@ -967,6 +967,14 @@ already_AddRefed<SourceSurface> ImageBitmap::PrepareForDrawTarget(
     }
   }
 
+  if (!aTarget->IsRecording() &&
+      surface->GetType() == SurfaceType::CANVAS_RECORDING) {
+    surface = surface->GetOwnedDataSurface();
+    if (NS_WARN_IF(!surface)) {
+      return nullptr;
+    }
+  }
+
   // Replace our surface with one optimized for the target we're about to draw
   // to, under the assumption it'll likely be drawn again to that target.
   // This call should be a no-op for already-optimized surfaces
@@ -978,7 +986,14 @@ already_AddRefed<SourceSurface> ImageBitmap::PrepareForDrawTarget(
 }
 
 already_AddRefed<layers::Image> ImageBitmap::TransferAsImage() {
-  RefPtr<layers::Image> image = mData;
+  SurfaceFromElementResult sfer = SurfaceFrom(0);
+  RefPtr<layers::Image> image = sfer.mLayersImage;
+  if (!image && sfer.GetSourceSurface()) {
+    image = CreateImageFromSurface(sfer.GetSourceSurface());
+  }
+  if (!image) {
+    return nullptr;
+  }
   Close();
   return image.forget();
 }
@@ -996,7 +1011,7 @@ UniquePtr<ImageBitmapCloneData> ImageBitmap::ToCloneData() const {
     return nullptr;
   }
 
-  RefPtr<DataSourceSurface> dataSurface = surface->GetDataSurface();
+  RefPtr<DataSourceSurface> dataSurface = surface->GetOwnedDataSurface();
   if (NS_WARN_IF(!dataSurface)) {
     // This can reasonably fail in many cases (e.g. canvas state doesn't allow
     // reading back the snapshot).

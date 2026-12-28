@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
 import mozilla.components.compose.base.button.IconButton
@@ -71,7 +73,9 @@ import org.mozilla.fenix.tabstray.ui.tabpage.EmptyTabPage
 import org.mozilla.fenix.theme.FirefoxTheme
 
 private val SearchResultsCornerRadius = 12.dp
-private val SearchResultsPadding = 16.dp
+
+private val SearchResultsPadding: Dp
+    @Composable @ReadOnlyComposable get() = FirefoxTheme.layout.space.static200
 
 /**
  * The top-level Composable for the Tab Search feature within the Tab Manager.
@@ -97,7 +101,8 @@ fun TabSearchScreen(
         topBar = {
             TopSearchBar(
                 state = searchBarState,
-                modifier = Modifier.focusRequester(focusRequester).padding(horizontal = 8.dp),
+                modifier =
+                    Modifier.focusRequester(focusRequester).padding(horizontal = FirefoxTheme.layout.space.static100),
                 query = state.query,
                 onQueryChange = { onAction(TabSearchAction.SearchQueryChanged(it)) },
                 onSearch = { submitted ->
@@ -262,7 +267,7 @@ private fun EmptyTabSearchResults(modifier: Modifier = Modifier) {
     EmptyTabPage(modifier = modifier) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(FirefoxTheme.layout.space.static100),
         ) {
             Image(
                 modifier = Modifier.size(77.dp),

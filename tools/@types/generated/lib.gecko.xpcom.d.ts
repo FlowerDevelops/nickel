@@ -778,6 +778,8 @@ interface nsIAccessibleRole extends nsISupports {
   readonly ROLE_SECTION_FOOTER?: 141;
   /** <!-- binding_to(idl, const, XPIDL_nsIAccessibleRole_ROLE_SECTION_HEADER) --> */
   readonly ROLE_SECTION_HEADER?: 142;
+  /** <!-- binding_to(idl, const, XPIDL_nsIAccessibleRole_ROLE_LOG) --> */
+  readonly ROLE_LOG?: 143;
 }
 
 // https://searchfox.org/firefox-main/source/accessible/interfaces/nsIAccessibleScrollingEvent.idl
@@ -3760,6 +3762,8 @@ interface nsIDOMWindowUtils extends nsISupports, Enums<typeof nsIDOMWindowUtils_
   getViewportInfo(aDisplayWidth: u32, aDisplayHeight: u32, aDefaultZoom: OutParam<double>, aAllowZoom: OutParam<boolean>, aMinZoom: OutParam<double>, aMaxZoom: OutParam<double>, aWidth: OutParam<u32>, aHeight: OutParam<u32>, aAutoSize: OutParam<boolean>): void;
   /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_getViewportFitInfo) --> */
   getViewportFitInfo(): string;
+  /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_getThemeColor) --> */
+  getThemeColor(): i64;
   /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_getDocumentViewerSize) --> */
   getDocumentViewerSize(aDisplayWidth: OutParam<u32>, aDisplayHeight: OutParam<u32>): void;
   /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_setMousewheelAutodir) --> */
@@ -17675,6 +17679,8 @@ interface nsITrackingDBService extends nsISupports {
   clearSince(since: i64): Promise<any>;
   /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_getEventsByDateRange) --> */
   getEventsByDateRange(dateFrom: i64, dateTo: i64): Promise<any>;
+  /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_getTrackerHostsByDateRange) --> */
+  getTrackerHostsByDateRange(dateFrom: i64, dateTo: i64): Promise<any>;
   /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_sumAllEvents) --> */
   sumAllEvents(): Promise<any>;
   /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_getEarliestRecordedDate) --> */
@@ -21221,6 +21227,8 @@ interface nsIAppStartup extends nsISupports, Enums<typeof nsIAppStartup_IDLShutd
   readonly eForceQuit?: 3;
   /** <!-- binding_to(idl, const, XPIDL_nsIAppStartup_eRestart) --> */
   readonly eRestart?: 16;
+  /** <!-- binding_to(idl, const, XPIDL_nsIAppStartup_eSkipQuitRequest) --> */
+  readonly eSkipQuitRequest?: 32;
   /** <!-- binding_to(idl, const, XPIDL_nsIAppStartup_eSilently) --> */
   readonly eSilently?: 256;
 

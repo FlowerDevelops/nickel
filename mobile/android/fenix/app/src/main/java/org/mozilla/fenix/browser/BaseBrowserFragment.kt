@@ -101,6 +101,7 @@ import mozilla.components.feature.downloads.temporary.ShareResourceFeature
 import mozilla.components.feature.findinpage.view.FindInPageBar
 import mozilla.components.feature.intent.ext.EXTRA_SESSION_ID
 import mozilla.components.feature.ipprotection.IPProtectionWarningBinding
+import mozilla.components.feature.keyboardshortcut.KeyboardShortcutFeature
 import mozilla.components.feature.media.fullscreen.MediaSessionFullscreenFeature
 import mozilla.components.feature.privatemode.feature.SecureWindowFeature
 import mozilla.components.feature.prompts.PromptFeature
@@ -237,6 +238,7 @@ import org.mozilla.fenix.ext.secure
 import org.mozilla.fenix.ext.tabClosedUndoMessage
 import org.mozilla.fenix.ipprotection.recordProxyUnavailable
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
+import org.mozilla.fenix.messaging.FenixMessageSurfaces
 import org.mozilla.fenix.messaging.MessagingFeature
 import org.mozilla.fenix.messaging.MicrosurveyMessageController
 import org.mozilla.fenix.microsurvey.ui.MicrosurveyRequestPrompt
@@ -372,6 +374,7 @@ abstract class BaseBrowserFragment :
     private val standardSnackbarErrorBinding = ViewBoundFeatureWrapper<StandardSnackbarErrorBinding>()
     private val ipProtectionWarningBinding = ViewBoundFeatureWrapper<IPProtectionWarningBinding>()
     private val browsingModeObserver = ViewBoundFeatureWrapper<BrowsingModeObserver>()
+    private val keyboardShortcutFeature = ViewBoundFeatureWrapper<KeyboardShortcutFeature>()
 
     protected val summarizeToolbarCfrBinding = ViewBoundFeatureWrapper<SummarizeToolbarCfrBinding>()
 
@@ -524,7 +527,7 @@ abstract class BaseBrowserFragment :
                     navController = findNavController(),
                     settings = requireComponents.settings,
                 ),
-            view = view,
+            owner = viewLifecycleOwner,
         )
 
         // DO NOT MOVE ANYTHING BELOW THIS addMarker CALL!
@@ -1545,6 +1548,16 @@ abstract class BaseBrowserFragment :
             view = view,
         )
 
+        keyboardShortcutFeature.set(
+            feature =
+                KeyboardShortcutFeature(
+                    store = requireComponents.core.store,
+                    sessionUseCases = requireComponents.useCases.sessionUseCases,
+                ),
+            owner = this,
+            view = view,
+        )
+
         initializeEngineView(
             topToolbarHeight = getTopToolbarHeight(includeTabStripIfAvailable = customTabSessionId == null),
             bottomToolbarHeight = bottomToolbarHeight,
@@ -2137,9 +2150,10 @@ abstract class BaseBrowserFragment :
                             Column {
                                 val microsurveyState by
                                     context.components.appStore.observeAsComposableState(
-                                        { it.messaging.messageToShow[FenixMessageSurfaceId.MICROSURVEY]?.id },
+                                        { it.messaging.messageToShow(FenixMessageSurfaces.MICROSURVEY)?.id },
                                         {
-                                            it.messaging.messageToShow[FenixMessageSurfaceId.MICROSURVEY]
+                                            it.messaging
+                                                .messageToShow(FenixMessageSurfaces.MICROSURVEY)
                                                 ?.toMicrosurveyUIData()
                                         },
                                     )
@@ -2215,7 +2229,7 @@ abstract class BaseBrowserFragment :
     private fun listenForMicrosurveyMessage(context: Context) {
         var wasMicrosurveyVisible = isMicrosurveyPromptVisible()
         binding.root.consumeFrom(context.components.appStore, viewLifecycleOwner) { state ->
-            val isMicrosurveyVisible = state.messaging.messageToShow[FenixMessageSurfaceId.MICROSURVEY] != null
+            val isMicrosurveyVisible = state.messaging.messageToShow(FenixMessageSurfaces.MICROSURVEY) != null
             if (isMicrosurveyVisible && _bottomToolbarContainerView == null) {
                 initializeMicrosurveyPrompt()
             } else if (isMicrosurveyVisible != wasMicrosurveyVisible) {

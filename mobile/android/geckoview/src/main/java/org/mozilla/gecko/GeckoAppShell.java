@@ -806,7 +806,9 @@ public class GeckoAppShell {
   private static boolean isNetworkLinkUp() {
     ensureConnectivityManager();
     try {
-      return NetworkUtils.isConnected(sConnectivityManager);
+      final boolean isUp = NetworkUtils.isConnected(sConnectivityManager);
+      GeckoNetworkManager.getInstance().onLinkStatusQueried(getApplicationContext(), isUp);
+      return isUp;
     } catch (final SecurityException se) {
       return false;
     }
@@ -1065,8 +1067,8 @@ public class GeckoAppShell {
   }
 
   @WrapForJNI(calledFrom = "gecko")
-  private static double[] getCurrentNetworkInformation() {
-    return GeckoNetworkManager.getInstance().getCurrentInformation();
+  private static int getCurrentConnectionType() {
+    return GeckoNetworkManager.getInstance().getCurrentConnectionType();
   }
 
   @WrapForJNI(calledFrom = "gecko")

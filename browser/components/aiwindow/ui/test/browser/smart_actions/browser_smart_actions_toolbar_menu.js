@@ -65,6 +65,25 @@ describe("Smart actions toolbar menu", () => {
     await hidden;
   });
 
+  describe("without offering the experimental items", () => {
+    usePrefs([["browser.smartwindow.actionsToolbar.experimentalMenu", false]]);
+
+    it("leaves their checkbox out of the bar's options", async () => {
+      const menu = await openMenu(
+        page.win,
+        await waitForSuggestButton(page.win)
+      );
+
+      Assert.ok(
+        menu.querySelector("[data-pref=experimental]").hidden,
+        "Leaves out the Experimental features checkbox"
+      );
+      const hidden = BrowserTestUtils.waitForPopupEvent(menu, "hidden");
+      menu.hidePopup();
+      await hidden;
+    });
+  });
+
   it("opens its own menu on right-click", async () => {
     const menu = await openMenu(page.win, await waitForSuggestButton(page.win));
 
@@ -98,6 +117,7 @@ describe("Smart actions toolbar menu", () => {
         "smart-actions-menu-sidebar-menu",
         "smart-actions-menu-copy-details",
         "smart-actions-menu-copy-prompts",
+        "smart-actions-menu-hide-experimental",
       ],
       "The button's items come first"
     );
@@ -127,13 +147,19 @@ describe("Smart actions toolbar menu", () => {
     let details;
     await SimpleTest.promiseClipboardChange(
       data => {
-        details = JSON.parse(data);
-        return true;
+        // Not until it has read the page.
+        details = data.startsWith("{") ? JSON.parse(data) : null;
+        return !!details;
       },
       () => chooseItem(menu, "smart-actions-menu-copy-details")
     );
 
     Assert.equal(details.page, pageUrl, "Names the page");
+    Assert.equal(
+      details.metadata.documentUrl,
+      pageUrl,
+      "Has what the page declares"
+    );
     Assert.deepEqual(
       details.actions,
       [{ source: "model", type: "chat", label: "Make it vegan" }],
@@ -194,13 +220,66 @@ describe("Smart actions toolbar menu", () => {
     const record = copied.requests.at(-1);
     Assert.equal(copied.template, "Suggest for {url}", "Has the template once");
     Assert.equal(record.values.url, second, "Has what filled it in");
-    Assert.equal(record.prompt, `Suggest for ${second}`, "Has what was sent");
     Assert.equal(
-      record.parameters.response_format.json_schema.name,
+      copied.parameters.response_format.json_schema.name,
       "SmartActions",
-      "Has the answer's schema"
+      "Has the answer's schema once"
+    );
+    Assert.deepEqual(
+      ["parameters", "template"].filter(key => key in record),
+      [],
+      "Doesn't repeat them for the request"
     );
     Assert.ok(record.answer.includes("Double it"), "Has the answer");
+    Assert.deepEqual(
+      copied.build,
+      {
+        buildID: Services.appinfo.appBuildID,
+        version: Services.appinfo.version,
+      },
+      "Says which build filled it in"
+    );
+
+    await loadInTab(page.tab, newPageUrl());
+    const { respond } = await askForSuggestions(page);
+    Assert.equal(
+      SmartActionsToolbar.sentPrompts(page.win).requests.at(-1).page,
+      second,
+      "Leaves out a request still waiting for its answer"
+    );
+    respond(JSON.stringify({ actions: [] }));
+    await waitForToolbar(
+      page.win,
+      () => !SmartActionsToolbar.debugDetails(page.win).request.loading,
+      "Waiting for the answer"
+    );
+  });
+
+  it("copies the parameters of a request that differ from the latest's", async () => {
+    await loadInTab(page.tab, newPageUrl());
+    await suggest(page, [{ type: "chat", label: "Make it vegan" }]);
+    await SpecialPowers.pushPrefEnv({
+      set: [["browser.smartwindow.actionsToolbar.disabledActions", "search"]],
+    });
+    onTestFinished(() => SpecialPowers.popPrefEnv());
+    await loadInTab(page.tab, newPageUrl());
+    await suggest(page, [{ type: "chat", label: "Double it" }]);
+
+    const { parameters, requests } = SmartActionsToolbar.sentPrompts(page.win);
+
+    const offersSearch = ({ response_format: format }) =>
+      format.json_schema.schema.properties.actions.items.properties.type.enum.includes(
+        "search"
+      );
+    Assert.ok(
+      !offersSearch(parameters),
+      "The latest couldn't suggest searches"
+    );
+    Assert.ok(
+      offersSearch(requests.at(-2).parameters),
+      "The one before keeps that it could"
+    );
+    Assert.ok(!requests.at(-1).parameters, "The latest doesn't repeat its own");
   });
 
   it("refreshes the suggestions", async () => {
@@ -408,6 +487,37 @@ describe("Smart actions toolbar menu", () => {
     });
   });
 
+  describe("after hiding the experimental items", () => {
+    usePrefs([["browser.smartwindow.actionsToolbar.experimentalMenu", true]]);
+
+    it("leaves them and their checkbox out, keeping what they turned on", async () => {
+      const button = await waitForSuggestButton(page.win);
+
+      await chooseItem(
+        await openMenu(page.win, button),
+        "smart-actions-menu-hide-experimental"
+      );
+
+      const reopened = await openMenu(page.win, button);
+      Assert.deepEqual(
+        shownItems(reopened),
+        [],
+        "The experimental items are hidden"
+      );
+      Assert.ok(
+        reopened.querySelector("[data-pref=experimental]").hidden,
+        "So is their checkbox"
+      );
+      Assert.ok(
+        Services.prefs.getBoolPref(EXPERIMENTAL_PREF),
+        "The experimental suggestions stay on"
+      );
+      const hidden = BrowserTestUtils.waitForPopupEvent(reopened, "hidden");
+      reopened.hidePopup();
+      await hidden;
+    });
+  });
+
   it("turns the experimental items off", async () => {
     const button = await waitForSuggestButton(page.win);
     const menu = await openMenu(page.win, button);
@@ -427,6 +537,27 @@ describe("Smart actions toolbar menu", () => {
     const hidden = BrowserTestUtils.waitForPopupEvent(reopened, "hidden");
     reopened.hidePopup();
     await hidden;
+  });
+
+  describe("with an action type turned off remotely", () => {
+    usePrefs([["browser.smartwindow.actionsToolbar.blockedActions", "watch"]]);
+
+    it("leaves it off the bar and out of Customize Suggestions", async () => {
+      await loadInTab(page.tab, kindUrl("event"));
+      const button = await waitForSuggestButton(page.win);
+      Assert.ok(
+        !hasLocalAction(page.win, "smart-actions-watch-event"),
+        "Doesn't offer to watch the event"
+      );
+
+      const customize = await openCustomizeMenu(
+        await openMenu(page.win, button)
+      );
+      Assert.ok(
+        customize.querySelector('[data-action="watch"]').hidden,
+        "Leaves watching out of Customize Suggestions"
+      );
+    });
   });
 
   describe("without the experimental pref", () => {
@@ -452,6 +583,7 @@ describe("Smart actions toolbar menu", () => {
           ["smart-actions-customize-smart-page", true],
           ["smart-actions-customize-group", true],
           ["smart-actions-customize-back", true],
+          ["smart-actions-customize-resume", true],
         ],
         "All suggestion types start checked"
       );
@@ -497,9 +629,11 @@ describe("Smart actions toolbar menu", () => {
 
       await chooseItem(menu, "smart-actions-experimental");
 
+      // The answer lacks the types the model can now suggest.
+      await waitForSuggestButton(page.win);
       const reopened = await openMenu(page.win, button);
       Assert.ok(
-        shownItems(reopened).includes("smart-actions-menu-copy-action"),
+        shownItems(reopened).includes("smart-actions-menu-copy-details"),
         "The experimental items are shown"
       );
       const hidden = BrowserTestUtils.waitForPopupEvent(reopened, "hidden");

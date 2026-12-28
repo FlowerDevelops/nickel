@@ -131,14 +131,19 @@ fun CFRPopupContent(
                 Box(
                     modifier =
                         Modifier.padding(
-                            end = if (showDismissButton) 24.dp else 16.dp // 8.dp extra padding to the "X" icon
+                            end =
+                                if (showDismissButton) {
+                                    AcornTheme.layout.space.static300 // 8dp extra padding to the "X" icon
+                                } else {
+                                    AcornTheme.layout.space.static200
+                                }
                         )
                 ) {
                     Column {
                         title?.let {
                             title()
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(AcornTheme.layout.space.static100))
                         }
 
                         text()
@@ -154,10 +159,13 @@ fun CFRPopupContent(
                 onClick = { onDismiss(true) },
                 contentDescription = stringResource(R.string.mozac_cfr_dismiss_button_content_description),
                 modifier =
-                    Modifier.align(Alignment.TopEnd).padding(end = 6.dp).size(48.dp).semantics {
-                        testTagsAsResourceId = true
-                        testTag = "cfr.dismiss"
-                    },
+                    Modifier.align(Alignment.TopEnd)
+                        .padding(end = 6.dp)
+                        .size(AcornTheme.layout.size.static600)
+                        .semantics {
+                            testTagsAsResourceId = true
+                            testTag = "cfr.dismiss"
+                        },
             ) {
                 val dismissIconTopOffset = if (indicatorDirection == UP) DISMISS_ICON_UP_INDICATOR_OFFSET.dp else 0.dp
 

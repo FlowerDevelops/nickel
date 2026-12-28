@@ -603,6 +603,32 @@ async function withMockedEngines(task) {
 }
 
 /**
+ * Answers sidebar starter requests with responseContent[0], after `released`
+ * if set.
+ *
+ * @param {MockEngineManager} engine
+ * @param {string[]} responseContent
+ * @returns {{requestCount: number, released: ?Promise}}
+ */
+function answerStarterRequests(engine, responseContent) {
+  const starters = {
+    requestCount: 0,
+    released: null,
+  };
+  (async () => {
+    for (;;) {
+      const { respond } = await engine.captureRequest({
+        purpose: "convo-starters-sidebar",
+      });
+      starters.requestCount++;
+      await starters.released;
+      respond(responseContent[0]);
+    }
+  })().catch(() => {});
+  return starters;
+}
+
+/**
  * Replaces every tab in the window with a fresh Smart Window full page, so a
  * test starts on a new page and the window only holds the tabs it opens. The
  * replaced tabs skip session history, which the smartbar also offers.
@@ -1255,6 +1281,14 @@ function useFilePrefs(prefs) {
   add_setup(async () => {
     await SpecialPowers.pushPrefEnv(prefEnv(prefs));
   });
+}
+
+/**
+ * Turns the suggestions toolbar off for the whole file, since the sidebar asks
+ * for its own starters only without the toolbar's suggestions.
+ */
+function useSidebarStarters() {
+  useFilePrefs([["browser.smartwindow.actionsToolbar.enabled", false]]);
 }
 
 /**

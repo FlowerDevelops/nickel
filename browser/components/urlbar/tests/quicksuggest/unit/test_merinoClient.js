@@ -105,32 +105,6 @@ add_task(async function noSuggestions() {
   MerinoTestUtils.server.response.body.suggestions = suggestions;
 });
 
-// Tests the country and locale search params.
-add_task(async function countryAndLocale() {
-  MerinoTestUtils.server.reset();
-
-  await QuickSuggestTestUtils.withRegionAndLocale({
-    region: "BE",
-    locale: "fr",
-    skipSuggestReset: true,
-    callback: async () => {
-      await fetchAndCheckSuggestions({
-        expected: EXPECTED_MERINO_SUGGESTIONS,
-      });
-      MerinoTestUtils.server.checkAndClearRequests([
-        {
-          params: {
-            [SEARCH_PARAMS.QUERY]: "search",
-            [SEARCH_PARAMS.SEQUENCE_NUMBER]: 0,
-            [SEARCH_PARAMS.COUNTRY]: "BE",
-            [SEARCH_PARAMS.LOCALE]: "fr",
-          },
-        },
-      ]);
-    },
-  });
-});
-
 // Tests `MerinoClient`'s simplistic caching mechanism.
 add_task(async function cache() {
   MerinoTestUtils.server.reset();

@@ -170,6 +170,14 @@ using namespace mozilla::gfx;
 
 static bool sRenderIdleCheckExtended = false;
 static bool sRenderIdleCheckPending = false;
+static bool sRenderIdleCheckShutdown = false;
+
+/* static */
+void WebRenderBridgeParent::ShutdownRenderIdleCheck() {
+  MOZ_ASSERT(CompositorThreadHolder::IsInCompositorThread());
+  // Idle callbacks must stop before the render thread is destroyed.
+  sRenderIdleCheckShutdown = true;
+}
 
 static void NotifyRenderThreadIfIdle();
 
@@ -204,7 +212,7 @@ static void NoteRenderActivity() {
 }
 
 static void NotifyRenderThreadIfIdle() {
-  if (!sRenderIdleCheckPending) {
+  if (sRenderIdleCheckShutdown || !sRenderIdleCheckPending) {
     return;
   }
 
@@ -1945,6 +1953,11 @@ bool WebRenderBridgeParent::ProcessWebRenderParentCommands(
           break;
         }
 
+        if (mAsyncCompositables.find(wr::AsUint64(op.pipelineId())) ==
+            mAsyncCompositables.end()) {
+          break;
+        }
+
         auto* pendingOps =
             mLateInit->mApi->GetPendingAsyncImagePipelineOps(aTxn);
         auto* pendingRemotetextures =
@@ -1964,6 +1977,11 @@ bool WebRenderBridgeParent::ProcessWebRenderParentCommands(
             cmd.get_OpUpdatedAsyncImagePipeline();
         if (!GetCompositorBridge()->OwnsPipelineId(op.pipelineId())) {
           MOZ_ASSERT_UNREACHABLE("Invalid PipelineId!");
+          break;
+        }
+
+        if (mAsyncCompositables.find(wr::AsUint64(op.pipelineId())) ==
+            mAsyncCompositables.end()) {
           break;
         }
 

@@ -131,6 +131,20 @@ smartwindow-research-item-sources-with-tabs =
 
 # Button that opens a finished research report.
 smartwindow-research-item-open-report = Open report
+# Button on a research report that is still running. Stops the research and
+# deletes the report.
+smartwindow-research-item-stop-and-delete = Stop and delete
+# Button that deletes a research report that has stopped running.
+smartwindow-research-item-delete = Delete
+
+## Status shown under a research report's title on the Tasks page.
+
+smartwindow-research-item-status-running = Researching
+smartwindow-research-item-status-ready = Ready
+# The research stopped because of an error, so there is no report.
+smartwindow-research-item-status-failed = Couldn’t finish
+# The research was stopped before it finished, so there is no report.
+smartwindow-research-item-status-stopped = Stopped
 
 ## Smart Page generated pages
 
@@ -287,10 +301,10 @@ smart-actions-toolbar =
 ## menu, the toolbar context menu and View > Toolbars.
 
 smart-actions-visibility =
-    .label = Show Suggestions
+    .label = Suggestions Toolbar
     .accesskey = u
 smart-actions-always-show =
-    .label = When Available
+    .label = Show When Available
     .accesskey = A
 smart-actions-never-show =
     .label = Never Show
@@ -298,8 +312,8 @@ smart-actions-never-show =
 # The button after the suggestions above the webpage that opens their
 # options menu. It shows only an icon.
 smart-actions-options =
-    .aria-label = Suggestions options
-    .tooltiptext = Suggestions options
+    .aria-label = Suggestions toolbar options
+    .tooltiptext = Suggestions toolbar options
 # Asks for the page’s suggestions again.
 smart-actions-refresh =
     .label = Reload Suggestions
@@ -309,44 +323,49 @@ smart-actions-customize =
     .label = Customize Suggestions
     .accesskey = z
 smart-actions-customize-back =
-    .label = Back to search results
+    .label = Back to Search Results
     .accesskey = B
 smart-actions-customize-chat =
-    .label = Page questions
+    .label = Page Questions
     .accesskey = P
 smart-actions-customize-smart-page =
     .label = { -smart-page-brand-name }
     .accesskey = m
 smart-actions-customize-group =
-    .label = Tab group suggestions
+    .label = Tab Groups
     .accesskey = T
 smart-actions-customize-jump =
-    .label = Jump to section
-    .accesskey = J
+    .label = Page Sections
+    .accesskey = c
+smart-actions-customize-resume =
+    .label = Related Past Journeys
+    .accesskey = R
 smart-actions-customize-search =
-    .label = Search suggestion
+    .label = Searches
     .accesskey = S
 smart-actions-customize-watch =
-    .label = Watch pages
+    .label = Page Watching
     .accesskey = W
-# Checked, the suggestions options menu also shows experimental items for
-# trying them out.
+# Checked, Smart Window tries features still in development, like more kinds
+# of suggestions, and the suggestions options menu shows items for trying
+# them out.
 smart-actions-experimental =
-    .label = Experimental items
+    .label = Experimental features
     .accesskey = x
 
 ## Checkbox in Smart Window settings for showing suggestions above the
 ## webpage.
 
 smart-actions-setting =
-    .label = Show suggestions
-    .description = See suggestions tailored to each page.
+    .label = Show suggestions toolbar
+    .description = Get ideas for questions to ask and searches to try on each page.
 
 ## The Show Suggestions submenu in the Smart Window sidebar’s menu, for
 ## choosing where suggestions show.
 
 smart-actions-placement = Show Suggestions
-smart-actions-placement-toolbar = Above Webpage and in Sidebar
+# "Toolbar" is the suggestions toolbar above the webpage.
+smart-actions-placement-toolbar = In Toolbar and Sidebar
 smart-actions-placement-sidebar = Only in Sidebar
 
 ## Page actions that start a task watching the page for changes. Each
@@ -366,6 +385,19 @@ smart-actions-watch-restock =
     .label = Tell me when it’s back
     .tooltiptext = Create a task that checks this product for when it’s back in stock
 smart-actions-watch-restock-condition = It’s back in stock
+# Shown when one or two sizes are sold out, and they’re at least half of them.
+# Variables:
+#   $sizes (String) - Those sizes, like "S or L"
+smart-actions-watch-sizes =
+    .label = Tell me when { $sizes } is back
+    .tooltiptext = Create a task that checks this product for when these sizes are back in stock
+# Shown when more than two sizes are sold out, and they’re at least half of them.
+smart-actions-watch-more-sizes =
+    .label = Tell me when more sizes are back
+    .tooltiptext = Create a task that checks this product for when these sizes are back in stock
+# Variables:
+#   $sizes (String) - The sizes that are sold out, like "S or L"
+smart-actions-watch-sizes-condition = Size { $sizes } is back in stock
 smart-actions-watch-trip-price =
     .label = Watch for a drop below { $price }
     .tooltiptext = Create a task that checks this trip for a lower price or new dates
@@ -413,6 +445,14 @@ smart-actions-compare =
 #   its site, like "amazon.com".
 smart-actions-compare-with =
     .label = Compare with { $name }
+    .tooltiptext = Create a { -smart-page-brand-name } comparing this page with your { $name } tab
+# Shown with exactly one other open tab like this one, when its page declares
+# a price.
+# Variables:
+#   $name (String) - As in smart-actions-compare-with
+#   $price (String) - That tab's price in the user's locale, like "$129"
+smart-actions-compare-with-price =
+    .label = Compare with { $name } at { $price }
     .tooltiptext = Create a { -smart-page-brand-name } comparing this page with your { $name } tab
 smart-actions-smart-page-recipe =
     .label = Make a recipe { -smart-page-brand-name }
@@ -544,6 +584,42 @@ smart-actions-jump-steps =
 smart-actions-back-to-results =
     .label = Back to results
     .tooltiptext = Go back to the search results this page came from
+# Offered on a page that belongs to a journey, the pages someone browsed for
+# one goal that Smart Window remembers, to reopen them and pick it up again.
+# Variables:
+#   $headline (String) - The journey's title as Smart Window's model wrote
+#     it, like "Pick up your trip planning". It's shown as written, so keep
+#     the variable as it is.
+#   $count (Number) - How many of the journey's pages it reopens.
+smart-actions-resume-journey =
+    .tooltiptext =
+        { $count ->
+            [one] { $headline } ({ $count } page)
+           *[other] { $headline } ({ $count } pages)
+        }
+
+## The page's suggested next steps from Smart Window's model. Their tooltips
+## say what each does, which otherwise only its icon shows, and also describe
+## it to screen readers.
+## Variables:
+##   $label (String) - The suggestion as Smart Window's model wrote it, shown
+##     as written.
+
+smart-actions-model-chat =
+    .label = { $label }
+    .tooltiptext = Ask { -smart-window-brand-name }: { $label }
+smart-actions-model-jump =
+    .label = { $label }
+    .tooltiptext = Go to this part of the page: { $label }
+smart-actions-model-search =
+    .label = { $label }
+    .tooltiptext = Search the web for “{ $label }”
+smart-actions-model-smart-page =
+    .label = { $label }
+    .tooltiptext = Make a Smart Page: { $label }
+smart-actions-model-watch =
+    .label = { $label }
+    .tooltiptext = Watch for a change: { $label }
 
 ## Labels and tooltips for the button asking for page suggestions, which
 ## changes in place as the request state changes.
@@ -565,9 +641,9 @@ smart-actions-suggest-empty =
 # address or a phone or card number. Smart Window asks about such a page only
 # when this is clicked.
 smart-actions-suggest-sensitive =
-    .label = Ask about this page when you’re ready
+    .label = Show suggestions for this page
     .tooltiptext = This page might be private, so { -smart-window-brand-name } doesn’t look at it until you click
-# The button is disabled while the service asks the browser to wait.
+# The button shows unavailable while the service asks the browser to wait.
 smart-actions-suggest-paused =
     .label = Suggestions paused for now
     .tooltiptext = { -smart-window-brand-name } will suggest next steps again soon
@@ -629,6 +705,11 @@ smart-actions-menu-copy-details =
 smart-actions-menu-copy-prompts =
     .label = Copy prompts for evaluation
     .accesskey = p
+# Leaves these experimental items and their checkbox out of the menu, while
+# what they turned on, like more kinds of suggestions, keeps working.
+smart-actions-menu-hide-experimental =
+    .label = Hide experimental items
+    .accesskey = e
 
 ## Smart Window digest create menu
 ## A button in the starter row that opens a menu of digests suggested from the

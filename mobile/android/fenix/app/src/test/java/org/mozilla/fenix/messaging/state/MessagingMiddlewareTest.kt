@@ -25,7 +25,6 @@ import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.Evaluate
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageClicked
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageDismissed
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageDisplayed
-import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.Restore
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
 import org.mozilla.fenix.messaging.MessagingState
@@ -36,23 +35,6 @@ class MessagingMiddlewareTest {
     @Before
     fun setUp() {
         controller = mockk(relaxed = true)
-    }
-
-    @Test
-    fun `WHEN restored THEN get messages from the storage`() = runTest {
-        val store =
-            AppStore(
-                AppState(messaging = MessagingState(messages = emptyList())),
-                listOf(MessagingMiddleware(controller, this)),
-            )
-        val message = createMessage()
-
-        coEvery { controller.getMessages() } returns listOf(message)
-
-        store.dispatch(Restore)
-        testScheduler.advanceUntilIdle()
-
-        assertEquals(listOf(message), store.state.messaging.messages)
     }
 
     @Test
@@ -430,7 +412,7 @@ private fun createMessage(
     styleData: StyleData = StyleData(),
     triggers: List<String> = listOf("triggers"),
     except: List<String> = listOf(),
-) = Message(messageId, data, styleData, triggers, except, metadata)
+) = Message(messageId, data, Message.Envelope(styleData, triggers, except), metadata)
 
 private fun createMetadata(
     displayCount: Int = 0,

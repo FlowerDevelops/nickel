@@ -41,6 +41,8 @@ const lazy = XPCOMUtils.declareLazy({
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindowMenu.sys.mjs",
   AIWindowToolbarButtons:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindowToolbarButtons.sys.mjs",
+  AccessService:
+    "moz-src:///browser/components/aiwindow/models/AccessService.sys.mjs",
   AuthImplSelector:
     "moz-src:///browser/components/aiwindow/models/auth/AuthImplSelector.sys.mjs",
   AuthProvider:
@@ -156,6 +158,7 @@ export const AIWindow = {
       this.onAuthProviderLogout
     );
     lazy.SmartWindowTelemetry.init();
+    lazy.AccessService.init();
     lazy.getAllModelsData(); // loads model data into cache for about:preferences
     lazy.NimbusFeatures.smartWindow.onUpdate(this.onNimbusUpdate);
     this._initialized = true;
@@ -205,6 +208,7 @@ export const AIWindow = {
     );
 
     lazy.NimbusFeatures.smartWindow.offUpdate(this.onNimbusUpdate);
+    lazy.AccessService.uninit();
 
     this._initialized = false;
   },
@@ -348,7 +352,9 @@ export const AIWindow = {
       await lazy.AuthProvider.maybeSignIn(win.gBrowser.selectedBrowser);
       return;
     }
-    await this._authorizeAndToggleWindow(win, "startup");
+    await this._authorizeAndToggleWindow(win, "startup", {
+      where: "current",
+    });
   },
 
   /**
@@ -710,8 +716,8 @@ export const AIWindow = {
    *
    * @param {string} trigger - The reason the Smart Window was opened: switch,
    *   menu, new_window, open_browser, undo_close, keyboard_shortcut, settings,
-   *   bedrock, asrouter, or other. Messaging surfaces may supply their own
-   *   value instead of asrouter
+   *   bedrock, asrouter, or other. Messaging surfaces append their own
+   *   value as asrouter-<source>
    * @param {ChromeWindow} [win] - The window that was opened. Omit when it is
    *   not available yet, in which case the tab count is reported as 0
    */
@@ -734,7 +740,7 @@ export const AIWindow = {
    *
    * @param {string} trigger - The entry point requesting the launch: switch,
    *   menu, keyboard_shortcut, startup, settings, bedrock, asrouter, or other.
-   *   Messaging surfaces may supply their own value instead of asrouter
+   *   Messaging surfaces append their own value as asrouter-<source>
    * @param {boolean} openNewWindow - Whether a new window will be opened
    */
   recordLaunchCommandTelemetry(trigger, openNewWindow) {
@@ -892,7 +898,7 @@ export const AIWindow = {
     return startTime ? Date.now() - startTime : 0;
   },
 
-  async _authorizeAndToggleWindow(win, trigger) {
+  async _authorizeAndToggleWindow(win, trigger, { where = "tab" } = {}) {
     const authorized = await lazy.AuthProvider.maybeSignIn(
       win.gBrowser.selectedBrowser
     );
@@ -907,7 +913,13 @@ export const AIWindow = {
       Services.scriptSecurityManager.getSystemPrincipal();
 
     if (!lazy.hasFirstrunCompleted) {
-      win.gBrowser.loadURI(FIRSTRUN_URI, { triggeringPrincipal });
+      if (where === "tab") {
+        win.gBrowser.selectedTab = win.gBrowser.addTab(FIRSTRUN_URL, {
+          triggeringPrincipal,
+        });
+      } else {
+        win.gBrowser.loadURI(FIRSTRUN_URI, { triggeringPrincipal });
+      }
     } else if (trigger === "startup") {
       // Startup navigation to about:newtab may still be pending when
       // _reconcileNewTabPages runs. Redirect any affected tabs to the
@@ -923,7 +935,28 @@ export const AIWindow = {
     return true;
   },
 
-  async launchWindow(browser, openNewWindow = false, trigger = "other") {
+  /**
+   * @param {Browser} [browser] - The browser of the window to switch, or the
+   *   opener of the new window.
+   * @param {boolean} [openNewWindow] - Whether to open a new window instead of
+   *   switching the current one.
+   * @param {string} [trigger] - The entry point requesting the launch.
+   * @param {object} [options]
+   * @param {"current"|"tab"} [options.where] - Where onboarding opens when it
+   *   hasn't been completed. "tab" opens it in a new foreground tab, keeping
+   *   the current page. "current" loads it in the current tab. Only applies
+   *   when switching the current window.
+   * @param {boolean} [options.touAccepted] - Whether the entry point already
+   *   showed the Terms of Use and the user accepted them by choosing to
+   *   launch. Records consent so the Terms of Use modal is skipped.
+   * @returns {Promise<boolean>} Whether Smart Window was launched
+   */
+  async launchWindow(
+    browser,
+    openNewWindow = false,
+    trigger = "other",
+    { where = "tab", touAccepted = false } = {}
+  ) {
     try {
       // Early return when Smart Window is blocked from AI Control
       if (this.isBlocked) {
@@ -942,8 +975,17 @@ export const AIWindow = {
         return false;
       }
 
+      if (touAccepted === true) {
+        lazy.AuthProvider.recordToUConsent(trigger);
+      }
+
       if (!openNewWindow) {
-        return this._authorizeAndToggleWindow(browser.documentGlobal, trigger);
+        // Awaited so a sign-in error is caught below and resolves to false.
+        return await this._authorizeAndToggleWindow(
+          browser.documentGlobal,
+          trigger,
+          { where }
+        );
       }
 
       const isAuthorized = await lazy.AuthProvider.hasAccess();
@@ -955,7 +997,9 @@ export const AIWindow = {
       const newWin = await windowPromise;
 
       if (!isAuthorized) {
-        return this._authorizeAndToggleWindow(newWin, trigger);
+        return this._authorizeAndToggleWindow(newWin, trigger, {
+          where: "current",
+        });
       }
 
       // The new window already has the ai-window attribute; toggleAIWindow

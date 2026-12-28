@@ -9,6 +9,8 @@ Services.scriptloader.loadSubScript(
   this
 );
 
+useSidebarStarters();
+
 // Turns memories off for the file, so resume cards only load where a test
 // turns memories on.
 const MEMORIES_OFF_PREFS = [
@@ -57,30 +59,4 @@ async function navigateTo(url, window) {
   const loaded = BrowserTestUtils.browserLoaded(parentBrowser);
   BrowserTestUtils.startLoadingURIString(parentBrowser, url);
   await loaded;
-}
-
-/**
- * Answers every sidebar starter request with responseContent[0] as it reaches
- * the model, waiting for `released` first while that is set.
- *
- * @param {MockEngineManager} engine
- * @param {string[]} responseContent
- * @returns {{requestCount: number, released: ?Promise}}
- */
-function answerStarterRequests(engine, responseContent) {
-  const starters = {
-    requestCount: 0,
-    released: null,
-  };
-  (async () => {
-    for (;;) {
-      const { respond } = await engine.captureRequest({
-        purpose: "convo-starters-sidebar",
-      });
-      starters.requestCount++;
-      await starters.released;
-      respond(responseContent[0]);
-    }
-  })().catch(() => {});
-  return starters;
 }
